@@ -526,11 +526,11 @@ function _buildVarDoc(item) {
     "",
     "| Thuộc tính | Giá trị |",
     "|---|---|",
-    `| Doctype | \`${item.doctype || "—"}\` |`,
+    `| Loại | \`${item.doctype || "—"}\` |`,
     `| Kiểu dữ liệu | \`${item.fieldtype || "—"}\` |`,
     `| Nguồn | \`${item.source || "—"}\` |`,
     item.value != null ? `| Giá trị hiện tại | \`${String(item.value).substring(0, 80)}\` |` : "",
-    item.rowName ? `| Row | \`${item.rowName}\` |` : "",
+    item.rowName ? `| Dòng | \`${item.rowName}\` |` : "",
   ].filter(Boolean);
   return lines.join("\n");
 }
@@ -1188,7 +1188,7 @@ class AluglassFormulaEditor {
     if (item) {
       const contents = [
         { value: `**${item.name}** · _${item.source || "—"}_` },
-        { value: `| Thuộc tính | Giá trị |\n|---|---|\n| Doctype | \`${item.doctype||"—"}\` |\n| Kiểu | \`${item.fieldtype||"—"}\` |\n| Giá trị | \`${item.value != null ? item.value : "null"}\` |` },
+        { value: `| Thuộc tính | Giá trị |\n|---|---|\n| Loại | \`${item.doctype||"—"}\` |\n| Kiểu | \`${item.fieldtype||"—"}\` |\n| Giá trị | \`${item.value != null ? item.value : "null"}\` |` },
       ];
       // Biến có bản ghi đích (cost bucket, biến thư viện, ...) ⇒ thêm link bấm được.
       if (FL && typeof FL.hoverLinkContents === "function") {
@@ -1647,7 +1647,7 @@ class AluglassFormulaEditor {
       }).join("");
       this._setPanelContent("ctx", `<table class="afb-ctx-table">
           <thead>
-              <tr><th>Biến</th><th>Giá trị</th><th>Kiểu</th><th>Nguồn</th><th>Doctype</th></tr>
+              <tr><th>Biến</th><th>Giá trị</th><th>Kiểu</th><th>Nguồn</th><th>Loại</th></tr>
           </thead>
           <tbody>${rows}</tbody>
       </table>`);
@@ -2169,10 +2169,15 @@ class AluglassFormulaEditor {
       const a = ev.target && ev.target.closest ? ev.target.closest(".afb-tooltip-link") : null;
       if (!a) return;
       ev.preventDefault();
+      ev.stopPropagation();
       try {
         const target = JSON.parse(a.dataset.afbTarget || "null");
         const FL = formula_builder.formula.FormulaLinks;
-        if (target && FL && FL.openTarget) FL.openTarget(target);
+        if (target && FL && FL.openTarget) {
+          // Bấm thường: mở cùng tab; Ctrl/Cmd + bấm: mở tab mới.
+          if (ev.ctrlKey || ev.metaKey) FL.openTarget(target, { newTab: true });
+          else FL.openTarget(target);
+        }
       } catch (e) { /* bỏ qua */ }
       this._hideTooltip();
     });
@@ -2244,10 +2249,10 @@ class AluglassFormulaEditor {
       <div class="afb-tooltip-name">${_esc(item.name)}</div>
       ${item.label && item.label !== item.name ? `<div class="afb-tooltip-sig">${_esc(item.label)}</div>` : ""}
       <div class="afb-tooltip-meta">
-        <strong>Doctype:</strong> ${_esc(item.doctype || "—")}<br>
+        <strong>Loại:</strong> ${_esc(item.doctype || "—")}<br>
         <strong>Kiểu:</strong> ${_esc(item.fieldtype || "—")}<br>
         <strong>Nguồn:</strong> ${_esc(item.source || "—")}
-        ${item.rowName ? `<br><strong>Row:</strong> ${_esc(item.rowName)}` : ""}
+        ${item.rowName ? `<br><strong>Dòng:</strong> ${_esc(item.rowName)}` : ""}
       </div>
       ${item.value != null ? `<div class="afb-tooltip-example">Giá trị hiện tại: ${_esc(String(item.value))}</div>` : ""}
       <span class="afb-tooltip-source" style="background:${srcStyle}">${_esc(item.source || "—")}</span>
@@ -2268,7 +2273,8 @@ class AluglassFormulaEditor {
       const text = typeof FL.linkText === "function"
         ? FL.linkText(target)
         : "↗ Mở " + (target.label || target.description || "bản ghi");
-      return `<div><a class="afb-tooltip-link" href="#" data-afb-target="${_esc(JSON.stringify(target))}">${_esc(text)}</a></div>`;
+      const hint = "Bấm: mở bản ghi · Ctrl/Cmd + bấm: mở tab mới · Chuột phải: mở thêm lựa chọn (tab mới, sao chép liên kết)";
+      return `<div><a class="afb-tooltip-link" href="#" title="${_esc(hint)}" data-afb-target="${_esc(JSON.stringify(target))}">${_esc(text)}</a></div>`;
     } catch (e) {
       return "";
     }

@@ -580,7 +580,7 @@ function _buildCompletionHandler(editorRef, contextFn) {
         label: s.name.split(".").pop(), kind: MK.Field,
         insertText: s.name.split(".").pop(),
         detail: `${s.fieldtype} · hàng ${(s.rowIdx||0)+1}${s.value != null ? " · " + String(s.value) : ""}`,
-        documentation: `**${s.name}**\n\nGiá trị: \`${s.value ?? "null"}\`\nDoctype: ${s.doctype}`,
+        documentation: `**${s.name}**\n\nGiá trị: \`${s.value ?? "null"}\`\nLoại: ${s.doctype}`,
         sortText: "0_" + s.name,
       }));
       return { suggestions: items };
@@ -596,7 +596,7 @@ function _buildCompletionHandler(editorRef, contextFn) {
           label: s.name.split(".").pop(), kind: MK.Field,
           insertText: s.name.split(".").pop(),
           detail: `${s.fieldtype} · ${slugVal}${s.value != null ? " · " + String(s.value) : ""}`,
-          documentation: `**${s.name}**\n\nGiá trị: \`${s.value ?? "null"}\`\nDoctype: ${s.doctype}`,
+          documentation: `**${s.name}**\n\nGiá trị: \`${s.value ?? "null"}\`\nLoại: ${s.doctype}`,
           sortText: "0s_" + s.name,
         }));
         return { suggestions: items };
@@ -634,7 +634,7 @@ function _buildCompletionHandler(editorRef, contextFn) {
     ctx.currentRowFields.forEach(f => add({
       label: f.name, kind: MK.Field, insertText: f.insert,
       detail: `${f.fieldtype} · hàng hiện tại${f.value != null ? " = " + String(f.value) : ""}`,
-      documentation: `**${f.name}**\n\nGiá trị: \`${f.value ?? "null"}\`\nDoctype: ${f.doctype}`,
+      documentation: `**${f.name}**\n\nGiá trị: \`${f.value ?? "null"}\`\nLoại: ${f.doctype}`,
       sortText: "1_" + f.name,
     }));
     ["IF","IFS","IIF","SWITCH","and_","or_","not_","True","False","None","in"].forEach(kw =>
@@ -661,7 +661,7 @@ function _buildCompletionHandler(editorRef, contextFn) {
     ctx.parentFields.forEach(f => add({
       label: f.name, kind: MK.Field, insertText: f.insert,
       detail: `${f.fieldtype} · ${f.doctype}${f.value != null ? " = " + String(f.value) : ""}`,
-      documentation: `**${f.name}**\n\nGiá trị: \`${f.value ?? "null"}\`\nDoctype: ${f.doctype}`,
+      documentation: `**${f.name}**\n\nGiá trị: \`${f.value ?? "null"}\`\nLoại: ${f.doctype}`,
       sortText: "5_" + f.name,
     }));
 	
@@ -676,7 +676,7 @@ function _buildCompletionHandler(editorRef, contextFn) {
         group.slice(0, perTable).forEach(s => add({
           label: s.name, kind: MK.Field, insertText: s.insert,
           detail: `${s.fieldtype} · hàng ${(s.rowIdx||0)+1}${s.value != null ? " = " + String(s.value) : ""}`,
-          documentation: `**${s.name}**\n\nGiá trị: \`${s.value ?? "null"}\`\nDoctype: ${s.doctype}`,
+          documentation: `**${s.name}**\n\nGiá trị: \`${s.value ?? "null"}\`\nLoại: ${s.doctype}`,
           sortText: "6_" + s.name,
         }));
       });
@@ -747,10 +747,10 @@ function _registerHoverProvider(monacoEditor, contextFn) {
       if (!matchedItem) return null;
       const valStr    = matchedItem.value != null ? String(matchedItem.value) : "null";
       const sourceMap = {
-        parent       : "📄 Doctype mẹ",
+        parent       : "📄 Bảng dữ liệu mẹ",
         current_row  : "📍 Hàng hiện tại",
         current_table: "↔ Bảng hiện tại",
-        sibling_table: "↔ Sibling table",
+        sibling_table: "↔ Bảng cùng cấp",
         global       : "🌍 Biến toàn cục",
         local        : "📄 Cục bộ",
         ref          : "🔗 Tham chiếu",
@@ -758,7 +758,7 @@ function _registerHoverProvider(monacoEditor, contextFn) {
       const sourceLabel = sourceMap[matchedItem.source] || matchedItem.source || "—";
       const contents = [
         { value: `**${matchedItem.name}**  _${sourceLabel}_` },
-        { value: `| | |\n|---|---|\n| **Giá trị** | \`${valStr}\` |\n| **Kiểu** | \`${matchedItem.fieldtype || "—"}\` |\n| **Doctype** | \`${matchedItem.doctype || "—"}\` |` },
+        { value: `| | |\n|---|---|\n| **Giá trị** | \`${valStr}\` |\n| **Kiểu** | \`${matchedItem.fieldtype || "—"}\` |\n| **Loại** | \`${matchedItem.doctype || "—"}\` |` },
       ];
       // Biến có bản ghi đích ⇒ thêm link bấm được (cost bucket, biến thư viện...).
       const _FL = formula_builder.formula.FormulaLinks;

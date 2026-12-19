@@ -302,9 +302,213 @@ check("openTarget: target rỗng/null trả false", () => {
     eq(FL.openTarget({}), false);
 });
 
-// ── attachEditor (Ctrl/Cmd + bấm trong Monaco) ─────────────────────────
-check("attachEditor: Ctrl+bấm biến có đích mở bản ghi; click thường không mở", () => {
+// ── URL / mở tab mới ────────────────────────────────────────────────────
+check("targetUrl/absoluteUrl: target doctype/name → /app/<slug>/<name> tuyệt đối", () => {
+    const target = { doctype: "AL Cost Bucket", name: "OH_QLY_PCT" };
+    eq(FL.targetUrl(FL.normalizeTarget(target)), "/app/al-cost-bucket/OH_QLY_PCT");
+    const oldWin = global.window;
+    global.window = { location: { origin: "https://erp.example" } };
+    try {
+        eq(FL.absoluteUrl(target), "https://erp.example/app/al-cost-bucket/OH_QLY_PCT");
+        // URL ngoài (http/https) giữ nguyên, không ghép origin.
+        eq(FL.absoluteUrl({ route: "https://example.com/x" }), "https://example.com/x");
+        // Chặn scheme nguy hiểm.
+        eq(FL.absoluteUrl({ route: "javascript:alert(1)" }), "");
+    } finally {
+        global.window = oldWin;
+    }
+});
+
+check("openTarget newTab: mở tab mới, KHÔNG đổi route, KHÔNG đóng dialog", () => {
     const routes = [];
+    const opened = [];
+    const closed = [];
+    const oldWin = global.window;
+    global.frappe = { set_route: function () { routes.push(Array.prototype.slice.call(arguments)); } };
+    global.formula_builder = { formula: { closeDialog: () => closed.push(1) } };
+    global.window = {
+        location: { origin: "https://erp.example" },
+        open: function () { opened.push(Array.prototype.slice.call(arguments)); return {}; },
+    };
+    try {
+        const ok = FL.openTarget({ doctype: "AL Cost Bucket", name: "OH_QLY_PCT" }, { newTab: true });
+        assert(ok === true, "phải mở được tab mới");
+        eq(routes, [], "không được đổi route trang hiện tại");
+        eq(closed, [], "không được đóng dialog khi mở tab mới");
+        eq(opened, [[
+            "https://erp.example/app/al-cost-bucket/OH_QLY_PCT",
+            "_blank",
+            "noopener",
+        ]]);
+        // target.new_tab = true cũng đi đường tab mới.
+        const ok2 = FL.openTarget({ doctype: "AL Cost Bucket", name: "TONG_VL", new_tab: true });
+        assert(ok2 === true, "new_tab: true vẫn mở tab mới");
+        eq(opened.length, 2);
+        eq(routes.length, 0);
+    } finally {
+        global.window = oldWin;
+        delete global.frappe;
+        delete global.formula_builder;
+    }
+});
+
+// ── Xác định token link / không link ────────────────────────────────────
+check("tokenAtPosition + resolveAtPosition: token có đích là link, token không đích thì null", () => {
+    const ctx = makeCtx();
+    FL._resetResolvers();
+    FL.registerResolver((item) => item.source_kind === "cost_bucket"
+        ? { doctype: "AL Cost Bucket", name: item.source_ref } : null);
+    const line = "OH_QLY_PCT * (TONG_VL + TONG_NC)";
+    const model = { getLineContent: () => line };
+    const linkPos = { lineNumber: 1, column: 3 };
+    eq(FL.tokenAtPosition(model, linkPos).text, "OH_QLY_PCT");
+    const hitLink = FL.resolveAtPosition(model, linkPos, ctx);
+    assert(hitLink && hitLink.target, "OH_QLY_PCT phải có link");
+    const ncPos = { lineNumber: 1, column: line.indexOf("TONG_NC") + 2 };
+    const hitNoLink = FL.resolveAtPosition(model, ncPos, ctx);
+    eq(hitNoLink.token, "TONG_NC");
+    eq(hitNoLink.target, null, "TONG_NC không phải link");
+    // Vị trí ngoài biến (dấu *, khoảng trắng) không trả token.
+    eq(FL.tokenAtPosition(model, { lineNumber: 1, column: 14 }), null);
+    FL._resetResolvers();
+});
+
+// ── Menu chuột phải ─────────────────────────────────────────────────────
+check("buildContextMenuItems: có 'Mở liên kết trong tab mới' và 'Sao chép liên kết'", () => {
+    const items = FL.buildContextMenuItems({
+        doctype: "AL Cost Bucket", name: "OH_QLY_PCT",
+        label: "Chi phí quản lý",
+    });
+    eq(items.map(i => i.id), ["open-new-tab", "copy-link"]);
+    eq(items[0].label, "Mở liên kết trong tab mới");
+    eq(items[1].label, "Sao chép liên kết");
+    eq(FL.buildContextMenuItems(null), []);
+});
+
+check("buildContextMenuItems editor: thêm Cắt/Sao chép/Dán/Chọn tất cả, disable khi không khả dụng", () => {
+    const target = { doctype: "AL Cost Bucket", name: "OH_QLY_PCT", label: "Chi phí quản lý" };
+    const calls = [];
+    const editorEmpty = {
+        getSelection: () => ({ isEmpty: () => true }),
+        getValue: () => "",
+        focus() { calls.push("focus"); },
+        getAction: (id) => ({ run() { calls.push(id); return true; } }),
+    };
+    const items = FL.buildContextMenuItems(target, { editor: editorEmpty, inEditor: true });
+    eq(items.map(i => i.id),
+        ["open-new-tab", "copy-link", "cut", "copy", "paste", "select-all"]);
+    eq(items.map(i => i.label), [
+        "Mở liên kết trong tab mới", "Sao chép liên kết",
+        "Cắt", "Sao chép", "Dán", "Chọn tất cả",
+    ]);
+    eq(items.slice(2).map(i => !!i.disabled), [true, true, false, true],
+        "không có vùng chọn/nội dung ⇒ Cắt/Sao chép/Chọn tất cả phải disable");
+
+    const editorFull = {
+        getSelection: () => ({ isEmpty: () => false }),
+        getValue: () => "TONG_VL",
+        focus() { calls.push("focus2"); },
+        getAction: (id) => ({ run() { calls.push(id); return true; } }),
+    };
+    const items2 = FL.buildContextMenuItems(target, { editor: editorFull, inEditor: true });
+    eq(items2.slice(2).map(i => !!i.disabled), [false, false, false, false]);
+    items2[2].run();
+    eq(calls, ["focus2", "editor.action.clipboardCutAction"],
+        "mục Cắt phải gọi action Monaco");
+
+    // Không có editor (chip/tooltip ngoài editor) ⇒ giữ menu cũ 2 mục.
+    eq(FL.buildContextMenuItems(target).map(i => i.id), ["open-new-tab", "copy-link"]);
+});
+
+check("parseCommandHref: lấy tham số từ command URI, rỗng với href khác", () => {
+    const arg = encodeURIComponent(JSON.stringify("t1"));
+    eq(FL.parseCommandHref("command:formula_builder.openFormulaLink?" + arg), JSON.stringify("t1"));
+    eq(FL.parseCommandHref("https://erp.example/app/x"), "");
+    eq(FL.parseCommandHref(""), "");
+});
+
+check("showContextMenu: dựng menu 2 mục, bấm mục mở tab mới / sao chép link", () => {
+    const oldDoc = global.document;
+    const oldWin = global.window;
+    const oldNav = global.navigator;
+    const opened = [];
+    const copied = [];
+    const makeEl = (tag) => {
+        const el = {
+            tagName: tag, style: {}, children: [], attrs: {}, listeners: {},
+            parentNode: null,
+            setAttribute(k, v) { this.attrs[k] = v; },
+            getAttribute(k) { return this.attrs[k]; },
+            addEventListener(t, fn) { this.listeners[t] = fn; },
+            appendChild(child) { this.children.push(child); child.parentNode = this; return child; },
+            removeChild(child) {
+                const i = this.children.indexOf(child);
+                if (i >= 0) this.children.splice(i, 1);
+                child.parentNode = null;
+                return child;
+            },
+            getBoundingClientRect() { return { width: 210, height: 80 }; },
+            contains() { return false; },
+        };
+        return el;
+    };
+    const body = makeEl("body");
+    global.document = {
+        head: makeEl("head"),
+        body,
+        getElementById() { return null; },
+        createElement: makeEl,
+        addEventListener() {},
+    };
+    global.window = {
+        location: { origin: "https://erp.example" },
+        innerWidth: 1024, innerHeight: 768,
+        open: function () { opened.push(Array.prototype.slice.call(arguments)); return {}; },
+        addEventListener() {},
+    };
+    global.navigator = {
+        clipboard: {
+            writeText(text) { copied.push(text); return Promise.resolve(); },
+        },
+    };
+    try {
+        const ok = FL.showContextMenu({ x: 50, y: 60 }, {
+            doctype: "AL Cost Bucket", name: "OH_QLY_PCT", label: "Chi phí quản lý",
+        });
+        assert(ok === true, "phải dựng được menu");
+        const menu = body.children[0];
+        assert(menu && menu.className === "afb-fl-ctxmenu", "phải có menu .afb-fl-ctxmenu");
+        eq(menu.children.map(c => c.attrs["data-afb-action"]), ["open-new-tab", "copy-link"]);
+        // Mục 1: mở tab mới.
+        menu.children[0].listeners.click({ preventDefault() {}, stopPropagation() {} });
+        eq(opened, [[
+            "https://erp.example/app/al-cost-bucket/OH_QLY_PCT", "_blank", "noopener",
+        ]]);
+        assert(body.children.length === 0, "chọn xong phải đóng menu");
+        // Dựng lại rồi bấm mục 2: sao chép liên kết.
+        FL.showContextMenu({ x: 10, y: 20 }, {
+            doctype: "AL Cost Bucket", name: "OH_QLY_PCT", label: "Chi phí quản lý",
+        });
+        const menu2 = body.children[0];
+        menu2.children[1].listeners.click({ preventDefault() {}, stopPropagation() {} });
+        eq(copied, ["https://erp.example/app/al-cost-bucket/OH_QLY_PCT"]);
+    } finally {
+        FL._closeContextMenu();
+        global.document = oldDoc;
+        global.window = oldWin;
+        global.navigator = oldNav;
+    }
+});
+
+// ── attachEditor (Ctrl/Cmd + bấm trong Monaco) ─────────────────────────
+check("attachEditor: Ctrl/Cmd + bấm biến có đích mở TAB MỚI; click thường không mở", () => {
+    const routes = [];
+    const opened = [];
+    const oldWin = global.window;
+    global.window = {
+        location: { origin: "https://erp.example" },
+        open: function () { opened.push(Array.prototype.slice.call(arguments)); return {}; },
+    };
     global.frappe = { set_route: function () { routes.push(Array.prototype.slice.call(arguments)); } };
     const ctx = makeCtx();
     FL._resetResolvers();
@@ -322,22 +526,161 @@ check("attachEditor: Ctrl+bấm biến có đích mở bản ghi; click thườn
     const handle = FL.attachEditor(editor, () => ctx);
     assert(typeof downHandler === "function", "phải đăng ký onMouseDown");
 
-    // Click thường (không giữ phím) — không mở
+    // Click thường (không giữ phím) — không mở (editor dùng để sửa công thức)
     downHandler({ event: { ctrlKey: false, metaKey: false }, target: { position: { lineNumber: 1, column: 3 } } });
     eq(routes.length, 0, "click thường không được mở bản ghi");
+    eq(opened.length, 0, "click thường không mở tab mới");
 
-    // Ctrl + bấm — mở
+    // Ctrl + bấm — mở TAB MỚI, không đổi route
     downHandler({ event: { ctrlKey: true, metaKey: false }, target: { position: { lineNumber: 1, column: 3 } } });
-    eq(routes, [["Form", "AL Cost Bucket", "OH_QLY_PCT"]]);
+    eq(routes, [], "Ctrl+click không được điều hướng trang hiện tại");
+    eq(opened, [[
+        "https://erp.example/app/al-cost-bucket/OH_QLY_PCT", "_blank", "noopener",
+    ]]);
 
     // Cmd + bấm trên biến không có đích — không mở
     const col = "OH_QLY_PCT * (TONG_VL + TONG_NC)".indexOf("TONG_NC") + 2;
     downHandler({ event: { ctrlKey: false, metaKey: true }, target: { position: { lineNumber: 1, column: col } } });
-    eq(routes.length, 1, "biến không có đích không mở");
+    eq(opened.length, 1, "biến không có đích không mở");
+    eq(routes.length, 0);
+
+    // Chuột phải không kích hoạt Ctrl+click mở tab.
+    downHandler({ event: { ctrlKey: true, metaKey: false, rightButton: true, button: 2 },
+        target: { position: { lineNumber: 1, column: 3 } } });
+    eq(opened.length, 1, "chuột phải không mở tab");
 
     handle.dispose();
     FL._resetResolvers();
     delete global.frappe;
+    global.window = oldWin;
+});
+
+check("attachEditor: con trỏ dạng link khi rê lên biến có đích, thường khi không đích", () => {
+    const ctx = makeCtx();
+    FL._resetResolvers();
+    FL.registerResolver((item) => item.source_kind === "cost_bucket"
+        ? { doctype: "AL Cost Bucket", name: item.source_ref } : null);
+    let moveHandler = null;
+    let leaveHandler = null;
+    const classState = { "afb-fl-cursor-pointer": false };
+    const domNode = {
+        style: { cursor: "" },
+        classList: {
+            toggle(name, on) { if (name === "afb-fl-cursor-pointer") classState[name] = !!on; },
+        },
+        addEventListener() {},
+        removeEventListener() {},
+    };
+    const editor = {
+        getModel: () => ({ getLineContent: () => "OH_QLY_PCT * (TONG_VL + TONG_NC)" }),
+        onMouseDown: () => ({ dispose() {} }),
+        onMouseMove: (fn) => { moveHandler = fn; return { dispose() {} }; },
+        onMouseLeave: (fn) => { leaveHandler = fn; return { dispose() {} }; },
+        onContextMenu: () => ({ dispose() {} }),
+        getDomNode: () => domNode,
+    };
+    const handle = FL.attachEditor(editor, () => ctx);
+    const line = "OH_QLY_PCT * (TONG_VL + TONG_NC)";
+    // Rê lên OH_QLY_PCT (có đích) — không cần giữ Ctrl vẫn pointer.
+    moveHandler({ event: {}, target: { position: { lineNumber: 1, column: 3 } } });
+    eq(domNode.style.cursor, "pointer");
+    assert(classState["afb-fl-cursor-pointer"] === true, "phải bật class con trỏ link");
+    // Rê lên TONG_NC (không đích) — con trỏ thường.
+    moveHandler({ event: {}, target: { position: { lineNumber: 1, column: line.indexOf("TONG_NC") + 2 } } });
+    eq(domNode.style.cursor, "");
+    assert(classState["afb-fl-cursor-pointer"] === false, "phải tắt class con trỏ link");
+    // Rời editor — trả con trỏ thường.
+    moveHandler({ event: {}, target: { position: { lineNumber: 1, column: 3 } } });
+    leaveHandler();
+    eq(domNode.style.cursor, "");
+    handle.dispose();
+    FL._resetResolvers();
+});
+
+check("attachEditor: chuột phải trên biến có đích mở menu; biến không đích giữ menu mặc định", () => {
+    const oldDoc = global.document;
+    const oldWin = global.window;
+    const makeEl = (tag) => ({
+        tagName: tag, style: {}, children: [], attrs: {}, listeners: {},
+        parentNode: null,
+        setAttribute(k, v) { this.attrs[k] = v; },
+        getAttribute(k) { return this.attrs[k]; },
+        addEventListener(t, fn) { this.listeners[t] = fn; },
+        appendChild(child) { this.children.push(child); child.parentNode = this; return child; },
+        removeChild(child) {
+            const i = this.children.indexOf(child);
+            if (i >= 0) this.children.splice(i, 1);
+            child.parentNode = null;
+            return child;
+        },
+        getBoundingClientRect() { return { width: 210, height: 80 }; },
+        contains() { return false; },
+    });
+    const body = makeEl("body");
+    global.document = {
+        head: makeEl("head"), body,
+        getElementById() { return null; },
+        createElement: makeEl,
+        addEventListener() {},
+    };
+    global.window = {
+        location: { origin: "https://erp.example" },
+        innerWidth: 1024, innerHeight: 768,
+        open() { return {}; },
+        addEventListener() {},
+    };
+    const ctx = makeCtx();
+    FL._resetResolvers();
+    FL.registerResolver((item) => item.source_kind === "cost_bucket"
+        ? { doctype: "AL Cost Bucket", name: item.source_ref } : null);
+
+    let ctxMenuHandler = null;
+    const editor = {
+        getModel: () => ({ getLineContent: () => "OH_QLY_PCT * (TONG_VL + TONG_NC)" }),
+        onMouseDown: () => ({ dispose() {} }),
+        onMouseMove: () => ({ dispose() {} }),
+        onMouseLeave: () => ({ dispose() {} }),
+        onContextMenu: (fn) => { ctxMenuHandler = fn; return { dispose() {} }; },
+        getDomNode: () => null,
+    };
+    const handle = FL.attachEditor(editor, () => ctx);
+    assert(typeof ctxMenuHandler === "function", "phải đăng ký onContextMenu");
+
+    // Chuột phải trên OH_QLY_PCT → chặn menu mặc định, dựng menu riêng.
+    let prevented = 0;
+    ctxMenuHandler({
+        event: {
+            posx: 100, posy: 120,
+            preventDefault() { prevented += 1; },
+            stopPropagation() {},
+            browserEvent: { preventDefault() {}, stopPropagation() {} },
+        },
+        target: { position: { lineNumber: 1, column: 3 } },
+    });
+    eq(prevented, 1, "phải chặn menu chuột phải mặc định");
+    eq(body.children.length, 1, "phải dựng menu riêng");
+    eq(body.children[0].className, "afb-fl-ctxmenu");
+    FL._closeContextMenu();
+
+    // Chuột phải trên TONG_NC (không đích) → không chặn, không dựng menu.
+    const line = "OH_QLY_PCT * (TONG_VL + TONG_NC)";
+    prevented = 0;
+    ctxMenuHandler({
+        event: {
+            posx: 100, posy: 120,
+            preventDefault() { prevented += 1; },
+            stopPropagation() {},
+            browserEvent: { preventDefault() {}, stopPropagation() {} },
+        },
+        target: { position: { lineNumber: 1, column: line.indexOf("TONG_NC") + 2 } },
+    });
+    eq(prevented, 0, "biến không có đích không được chặn menu mặc định");
+    eq(body.children.length, 0, "biến không có đích không dựng menu link");
+
+    handle.dispose();
+    FL._resetResolvers();
+    global.document = oldDoc;
+    global.window = oldWin;
 });
 
 if (failed.length) {

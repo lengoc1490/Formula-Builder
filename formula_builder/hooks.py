@@ -39,9 +39,12 @@ app_include_css = [
 app_include_js = [
     # Liên kết biến → bản ghi (tooltip + click) dùng chung — nạp TRƯỚC
     # formula_builder.js để các editor gọi được FormulaLinks.
-    "/assets/formula_builder/js/formula_builder_links.js?v=1.0.0",
-    "/assets/formula_builder/js/formula_builder.js?v=30.1.0",
-    "/assets/formula_builder/js/formula_builder_field.js?v=30.1.0",
+    # v1.1.0 (2026-12-19): con trỏ dạng link khi rê lên biến có đích; Ctrl/Cmd
+    # + bấm mở tab mới (không đổi route trang hiện tại); menu chuột phải
+    # "Mở liên kết trong tab mới" / "Sao chép liên kết".
+    "/assets/formula_builder/js/formula_builder_links.js?v=1.1.0",
+    "/assets/formula_builder/js/formula_builder.js?v=30.1.1",
+    "/assets/formula_builder/js/formula_builder_field.js?v=30.1.1",
     "/assets/formula_builder/js/formula_builder_dialog.js?v=30.0.1",
 ]
 
