@@ -37,8 +37,11 @@ app_include_css = [
 ]
 
 app_include_js = [
-    "/assets/formula_builder/js/formula_builder.js?v=30.0.2",
-    "/assets/formula_builder/js/formula_builder_field.js?v=30.0.1",
+    # Liên kết biến → bản ghi (tooltip + click) dùng chung — nạp TRƯỚC
+    # formula_builder.js để các editor gọi được FormulaLinks.
+    "/assets/formula_builder/js/formula_builder_links.js?v=1.0.0",
+    "/assets/formula_builder/js/formula_builder.js?v=30.1.0",
+    "/assets/formula_builder/js/formula_builder_field.js?v=30.1.0",
     "/assets/formula_builder/js/formula_builder_dialog.js?v=30.0.1",
 ]
 

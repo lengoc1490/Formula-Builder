@@ -358,7 +358,7 @@ const _ContextBuilder = {
    *   fieldname: field đang sửa — App ngoài (vd AlumGlass) đọc để lọc biến
    *   theo phạm vi field (`only_fields`); lõi không dùng.
    */
-  build({ frm, childTableField, cdn, liveCtx } = {}) {
+  build({ frm, childTableField, cdn, liveCtx, fieldname } = {}) {
     const SKIP = this._SKIP;
     const parentMeta = frappe.get_meta?.(frm?.doctype);
 
@@ -453,10 +453,22 @@ const _ContextBuilder = {
         });
     }
 
+    // Metadata liên kết bản ghi (nguồn biến do app/server khai): giữ nguyên
+    // qua ContextBuilder để FormulaLinks giải đích bấm tới bản ghi.
+    const _linkMeta = (v) => ({
+      link:          v.link || v.link_target || null,
+      source_kind:   v.source_kind || "",
+      source_ref:    v.source_ref || "",
+      source_type:   v.source_type || "",
+      provenance:    v.provenance || "",
+      value_source:  v.value_source || "",
+      description:   v.description || "",
+    });
+
     // 4. Global vars từ live context
     const globalVars = (liveCtx?.variables || [])
       .filter(v => v?.source === "global")
-      .map(v => ({
+      .map(v => Object.assign({
         name:      "$" + v.name,
         label:     v.label || v.name,
         fieldtype: "Currency / Data",
@@ -464,22 +476,22 @@ const _ContextBuilder = {
         source:    "global",
         value:     v.value,
         insert:    "$" + v.name,
-      }));
+      }, _linkMeta(v)));
 
     // 5. References (line refs)
-    const refs = (liveCtx?.references || []).map(r => ({
+    const refs = (liveCtx?.references || []).map(r => Object.assign({
       name:    r.name,
       label:   r.label || r.name,
       doctype: r.doctype || "Reference",
       source:  "ref",
       value:   null,
       insert:  r.name,
-    }));
+    }, _linkMeta(r)));
 
     // 6. Local vars (non-global từ live context)
     const localVars = (liveCtx?.variables || [])
       .filter(v => v?.source !== "global")
-      .map(v => ({
+      .map(v => Object.assign({
         name:      v.name,
         label:     v.label || v.name,
         fieldtype: v.field_type || v.type || "Data",
@@ -487,12 +499,17 @@ const _ContextBuilder = {
         source:    "local",
         value:     v.value,
         insert:    v.name,
-      }));
+      }, _linkMeta(v)));
 
     return {
       parentFields, currentRowFields, siblingItems,
       globalVars, refs, localVars,
       allItems: [...currentRowFields, ...localVars, ...parentFields, ...siblingItems, ...globalVars, ...refs],
+      // Ngữ cảnh cho resolver liên kết (vd biết field Link đang ở doctype nào).
+      current_doctype: frm?.doctype || "",
+      current_docname: frm?.docname || "",
+      child_table:     childTableField || "",
+      current_field:   fieldname || "",
     };
   },
 };
@@ -990,7 +1007,8 @@ class AluglassFormulaEditor {
       bracketPairColorization:    { enabled:true },
       tabCompletion:              "on",
       acceptSuggestionOnEnter:    "on",
-      hover:                      { enabled:true, delay:300 },
+      // sticky: giữ tooltip mở khi rê chuột vào để bấm được link bản ghi.
+      hover:                      { enabled:true, delay:300, sticky:true },
       scrollbar:                  { alwaysConsumeMouseWheel:true, useShadows:false },
       fixedOverflowWidgets:       true,
       suggestWidgetPosition:      'below',
@@ -1008,6 +1026,14 @@ class AluglassFormulaEditor {
         provideSignatureHelp: (model, pos) => this._provideSignatureHelp(model, pos),
       }),
     );
+
+    // Liên kết biến → bản ghi (Ctrl/Cmd + bấm). Dùng chung FormulaLinks.
+    try {
+      const FL = formula_builder.formula.FormulaLinks;
+      if (FL && typeof FL.attachEditor === "function") {
+        this._disposables.push(FL.attachEditor(this.editor, () => this._buildCtx()));
+      }
+    } catch (e) { console.warn("[FormulaBuilder] FormulaLinks.attachEditor lỗi:", e); }
 
     // CompletionRegistry (§5) — no per-instance provider, no memory leak
     const model = this.editor.getModel();
@@ -1156,14 +1182,21 @@ class AluglassFormulaEditor {
     const ctx = this._buildCtx();
     let varName = word.word;
     if (varName.startsWith("$")) varName = varName.slice(1);
-    const item = ctx.allItems.find(i => i.name === word.word || i.name === "$"+varName || i.insert === word.word);
+    const FL = formula_builder.formula.FormulaLinks;
+    const item = ctx.allItems.find(i => i.name === word.word || i.name === "$"+varName || i.insert === word.word)
+      || (FL && FL.findItem ? FL.findItem(word.word, ctx) : null);
     if (item) {
+      const contents = [
+        { value: `**${item.name}** · _${item.source || "—"}_` },
+        { value: `| Thuộc tính | Giá trị |\n|---|---|\n| Doctype | \`${item.doctype||"—"}\` |\n| Kiểu | \`${item.fieldtype||"—"}\` |\n| Giá trị | \`${item.value != null ? item.value : "null"}\` |` },
+      ];
+      // Biến có bản ghi đích (cost bucket, biến thư viện, ...) ⇒ thêm link bấm được.
+      if (FL && typeof FL.hoverLinkContents === "function") {
+        FL.hoverLinkContents(item, ctx).forEach(c => contents.push(c));
+      }
       return {
         range: new monaco.Range(pos.lineNumber, word.startColumn, pos.lineNumber, word.endColumn),
-        contents: [
-          { value: `**${item.name}** · _${item.source || "—"}_` },
-          { value: `| Thuộc tính | Giá trị |\n|---|---|\n| Doctype | \`${item.doctype||"—"}\` |\n| Kiểu | \`${item.fieldtype||"—"}\` |\n| Giá trị | \`${item.value != null ? item.value : "null"}\` |` },
-        ],
+        contents,
       };
     }
     return null;
@@ -1335,8 +1368,15 @@ class AluglassFormulaEditor {
       el.addEventListener("dblclick", () => this._insertFocused(el.dataset.token));
       el.querySelector(".afb-sb-item-insert")?.addEventListener("click", e => { e.stopPropagation(); this._insertFocused(el.dataset.token); });
       el.querySelector(".afb-sb-item-pin")?.addEventListener("click", e => { e.stopPropagation(); this._togglePin(el); });
-      el.addEventListener("mouseenter", ev => this._showItemTooltip(ev, el.dataset));
-      el.addEventListener("mouseleave", () => this._hideTooltip());
+      el.addEventListener("mouseenter", ev => {
+        clearTimeout(this._ttHideTimer);
+        this._showItemTooltip(ev, el.dataset);
+      });
+      el.addEventListener("mouseleave", () => {
+        // Trễ 180ms để người dùng kịp rê sang tooltip có link bấm được.
+        clearTimeout(this._ttHideTimer);
+        this._ttHideTimer = setTimeout(() => this._hideTooltip(), 180);
+      });
     });
   }
 
@@ -2120,11 +2160,28 @@ class AluglassFormulaEditor {
     tt.className = "afb-tooltip";
     document.body.appendChild(tt);
     this._tooltip = tt;
+    // Tooltip có link ⇒ giữ mở khi rê sang tooltip để bấm được.
+    tt.addEventListener("mouseenter", () => {
+      clearTimeout(this._ttHideTimer);
+    });
+    tt.addEventListener("mouseleave", () => { this._hideTooltip(); });
+    tt.addEventListener("click", ev => {
+      const a = ev.target && ev.target.closest ? ev.target.closest(".afb-tooltip-link") : null;
+      if (!a) return;
+      ev.preventDefault();
+      try {
+        const target = JSON.parse(a.dataset.afbTarget || "null");
+        const FL = formula_builder.formula.FormulaLinks;
+        if (target && FL && FL.openTarget) FL.openTarget(target);
+      } catch (e) { /* bỏ qua */ }
+      this._hideTooltip();
+    });
   }
 
   // SỬA toàn bộ hàm thành:
   _showItemTooltip(ev, dataset) {
     if (!this._tooltip) return;
+    this._tooltip.classList.remove("has-link");
     const name    = dataset.name;
     const type    = dataset.itemType || "";
     const token   = dataset.token   || name;
@@ -2193,8 +2250,28 @@ class AluglassFormulaEditor {
         ${item.rowName ? `<br><strong>Row:</strong> ${_esc(item.rowName)}` : ""}
       </div>
       ${item.value != null ? `<div class="afb-tooltip-example">Giá trị hiện tại: ${_esc(String(item.value))}</div>` : ""}
-      <span class="afb-tooltip-source" style="background:${srcStyle}">${_esc(item.source || "—")}</span>`;
+      <span class="afb-tooltip-source" style="background:${srcStyle}">${_esc(item.source || "—")}</span>
+      ${this._tooltipLinkHtml(item, ctx3)}`;
     this._positionTooltip(ev);
+  }
+
+  /** Link "Mở bản ghi" trong tooltip sidebar nếu biến có đích (FormulaLinks). */
+  _tooltipLinkHtml(item, ctx) {
+    try {
+      const FL = formula_builder.formula.FormulaLinks;
+      if (!FL || typeof FL.resolve !== "function") return "";
+      const target = FL.resolve(item, ctx);
+      if (!target) return "";
+      this._tooltip.classList.add("has-link");
+      // ⛔ Không hiện tên DocType/mã bản ghi thô — dùng nhãn người đọc chung
+      // của FormulaLinks (`label`, fallback "bản ghi") để khớp hover Monaco.
+      const text = typeof FL.linkText === "function"
+        ? FL.linkText(target)
+        : "↗ Mở " + (target.label || target.description || "bản ghi");
+      return `<div><a class="afb-tooltip-link" href="#" data-afb-target="${_esc(JSON.stringify(target))}">${_esc(text)}</a></div>`;
+    } catch (e) {
+      return "";
+    }
   }
 
   _positionTooltip(ev) {
@@ -2210,7 +2287,11 @@ class AluglassFormulaEditor {
     });
   }
   
-  _hideTooltip() { if (this._tooltip) this._tooltip.classList.remove("visible"); }
+  _hideTooltip() {
+    if (!this._tooltip) return;
+    this._tooltip.classList.remove("visible");
+    this._tooltip.classList.remove("has-link");
+  }
 
   // ── Drag Ghost ────────────────────────────────────────────────────────────
   _initDragGhost() {
@@ -2655,6 +2736,14 @@ formula_builder.formula._serializeDoc = function(doctype, docname) {
 formula_builder.formula.Editor = AluglassFormulaEditor;
 
 let _currentDialog = null;
+
+/** Đóng dialog Formula Builder đang mở (nếu có) — dùng khi mở link bản ghi. */
+formula_builder.formula.closeDialog = function() {
+  if (_currentDialog && typeof _currentDialog.close === "function") {
+    _currentDialog.close();
+    _currentDialog = null;
+  }
+};
 
 formula_builder.formula.openDialog = function(opts = {}) {
   // Đóng dialog cũ nếu có

@@ -541,6 +541,11 @@ function _buildContext({ frm, childTableField, cdn }) {
     name: "$" + v.name, label: v.label || v.name,
     fieldtype: "Currency / Data", doctype: "Global Variable",
     source: "global", value: v.value, insert: "$" + v.name,
+    link: v.link || null,
+    source_kind: v.source_kind || "",
+    source_ref: v.source_ref || "",
+    description: v.description || "",
+    value_source: v.value_source || "",
   }));
   return {
     parentFields, currentRowFields, siblingItems,
@@ -751,12 +756,18 @@ function _registerHoverProvider(monacoEditor, contextFn) {
         ref          : "🔗 Tham chiếu",
       };
       const sourceLabel = sourceMap[matchedItem.source] || matchedItem.source || "—";
+      const contents = [
+        { value: `**${matchedItem.name}**  _${sourceLabel}_` },
+        { value: `| | |\n|---|---|\n| **Giá trị** | \`${valStr}\` |\n| **Kiểu** | \`${matchedItem.fieldtype || "—"}\` |\n| **Doctype** | \`${matchedItem.doctype || "—"}\` |` },
+      ];
+      // Biến có bản ghi đích ⇒ thêm link bấm được (cost bucket, biến thư viện...).
+      const _FL = formula_builder.formula.FormulaLinks;
+      if (_FL && typeof _FL.hoverLinkContents === "function") {
+        _FL.hoverLinkContents(matchedItem, ctx).forEach(c => contents.push(c));
+      }
       return {
         range: new monaco.Range(pos.lineNumber, word.startColumn, pos.lineNumber, word.endColumn),
-        contents: [
-          { value: `**${matchedItem.name}**  _${sourceLabel}_` },
-          { value: `| | |\n|---|---|\n| **Giá trị** | \`${valStr}\` |\n| **Kiểu** | \`${matchedItem.fieldtype || "—"}\` |\n| **Doctype** | \`${matchedItem.doctype || "—"}\` |` },
-        ],
+        contents,
       };
     },
   });
@@ -874,6 +885,8 @@ function _createInlineMonaco({ container, initialValue, cfg, contextFn, onChange
     folding             : !!cfg.line_numbers,
     wordWrap            : cfg.word_wrap ? "on" : "off",
     suggestOnTriggerCharacters: true,
+    // sticky: giữ tooltip mở khi rê chuột vào để bấm được link bản ghi.
+    hover               : { enabled: true, delay: 300, sticky: true },
     quickSuggestions    : { other: true, strings: true, comments: false },
     parameterHints      : { enabled: true },
     suggest             : { preview: true, showStatusBar: false, insertMode: "replace", showIcons: true, showFields: true, showVariables: true, showSnippets: true },
@@ -897,6 +910,12 @@ function _createInlineMonaco({ container, initialValue, cfg, contextFn, onChange
   formula_builder.formula.CompletionRegistry.register(model, _buildCompletionHandler(monacoEditor, contextFn), cfg.language);
   const hoverDisposable = _registerHoverProvider(monacoEditor, contextFn);
   disposables.push(hoverDisposable);
+  try {
+    const FL = formula_builder.formula.FormulaLinks;
+    if (FL && typeof FL.attachEditor === "function") {
+      disposables.push(FL.attachEditor(monacoEditor, contextFn));
+    }
+  } catch (e) { console.warn("[FormulaBuilder Field] FormulaLinks.attachEditor lỗi:", e); }
   if (typeof ResizeObserver !== "undefined") {
     _resizeObs = new ResizeObserver(() => monacoEditor?.layout());
     _resizeObs.observe(container);
